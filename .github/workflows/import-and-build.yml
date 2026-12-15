@@ -1,0 +1,64 @@
+name: Import NEXUS AI 2.2.0 and build APK
+on:
+  push:
+    paths:
+      - 'NexusAI-2.2.0-github-upload.tar.gz'
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: nexus-import-main
+  cancel-in-progress: false
+jobs:
+  import-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check source archive
+        run: test -f NexusAI-2.2.0-github-upload.tar.gz
+      - name: Extract clean source
+        run: |
+          tar -xzf NexusAI-2.2.0-github-upload.tar.gz --strip-components=1 \
+            --exclude='NexusAI/android/local.properties' \
+            --exclude='NexusAI/server/data/nexus.db' \
+            --exclude='NexusAI/server/data/nexus.db-wal' \
+            --exclude='NexusAI/server/data/nexus.db-shm' \
+            --exclude='NexusAI/node_modules' \
+            --exclude='NexusAI/dist' \
+            --exclude='NexusAI/android/.gradle' \
+            --exclude='NexusAI/android/app/build' -C .
+          rm NexusAI-2.2.0-github-upload.tar.gz
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: npx cap sync android
+      - name: Build debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexus-ai-2.2.0-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Commit extracted source
+        if: success()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Import NEXUS AI 2.2.0 source and build APK" || echo "No changes to commit"
+          git push
